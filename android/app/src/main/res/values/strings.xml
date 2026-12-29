@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HardwareShop</string>
+    <string name="title_activity_main">HardwareShop</string>
+    <string name="package_name">com.hardwareshop.inventory</string>
+    <string name="custom_url_scheme">com.hardwareshop.inventory</string>
+</resources>

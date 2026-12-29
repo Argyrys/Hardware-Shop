@@ -1,0 +1,22 @@
+appId: com.hardwareshop.inventory
+productName: HardwareShop
+directories:
+  output: release2
+  buildResources: resources
+files:
+  - dist/**/*
+  - dist-electron/**/*
+asar: true
+asarUnpack:
+  - node_modules/better-sqlite3/**/*
+  - "**/*.node"
+win:
+  target: nsis
+  artifactName: ${productName}-${version}-Setup.${ext}
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

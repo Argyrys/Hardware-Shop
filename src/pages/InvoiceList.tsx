@@ -1,0 +1,301 @@
+import { useState, useEffect } from 'react';
+import { useAuth } from '../contexts/AuthContext';
+import { getInvoices, voidInvoice } from '../lib/database';
+import { Table } from '../components/ui/Table';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Card, CardContent } from '../components/ui/Card';
+import { Modal } from '../components/ui/Modal';
+import type { Invoice } from '../lib/types';
+import toast from 'react-hot-toast';
+
+export function InvoiceList() {
+  const { user, location, isOwner } = useAuth();
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
+  const [showDetail, setShowDetail] = useState(false);
+  const [filterType, setFilterType] = useState<'all' | 'walkin' | 'registered'>('all');
+
+  const fetchInvoices = async () => {
+    try {
+      setLoading(true);
+      const data = await getInvoices(isOwner ? undefined : location?.id);
+      setInvoices(data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchInvoices();
+  }, [location?.id, isOwner]);
+
+  const filteredInvoices = invoices.filter(inv => {
+    if (filterType === 'walkin') return (inv as any).customer?.is_walk_in === true;
+    if (filterType === 'registered') return !(inv as any).customer?.is_walk_in;
+    return true;
+  });
+
+  const handleVoid = async (invoice: Invoice) => {
+    if (!user?.id) return;
+    if (!confirm(`Void invoice ${invoice.invoice_number}?`)) return;
+
+    try {
+      await voidInvoice(invoice.id, user.id);
+      toast.success('Invoice voided');
+      fetchInvoices();
+      setShowDetail(false);
+    } catch {
+      toast.error('Failed to void invoice');
+    }
+  };
+
+  const handlePrint = (invoice: Invoice) => {
+    const win = window.open('', '_blank');
+    if (!win) return;
+
+    const items = (invoice as any).items || [];
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Invoice ${invoice.invoice_number}</title>
+        <style>
+          body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; }
+          .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
+          .details { display: flex; justify-content: space-between; margin-bottom: 20px; font-size: 14px; }
+          table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+          th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 13px; }
+          th { background: #f5f5f5; }
+          .total-section { text-align: right; font-size: 14px; }
+          .total-section div { margin: 4px 0; }
+          .grand-total { font-size: 18px; font-weight: bold; border-top: 2px solid #333; padding-top: 8px; }
+          .footer { text-align: center; margin-top: 40px; font-size: 12px; color: #666; }
+          @media print { body { padding: 0; } }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>HardwareShop</h1>
+          <p>Invoice: ${invoice.invoice_number}</p>
+        </div>
+        <div class="details">
+          <div>
+            <p><strong>Date:</strong> ${invoice.invoice_date}</p>
+            <p><strong>Customer:</strong> ${(invoice as any).customer?.name || 'Walk-in'}</p>
+          </div>
+          <div>
+            <p><strong>Payment:</strong> ${(invoice.payment_mode || '').toUpperCase()}</p>
+            <p><strong>Status:</strong> ${invoice.payment_status}</p>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>#</th><th>Product</th><th>Qty</th><th>Price</th><th>Disc%</th><th>GST</th><th>Total</th></tr>
+          </thead>
+          <tbody>
+            ${items.map((item: any, i: number) => `
+              <tr>
+                <td>${i + 1}</td>
+                <td>${item.product?.name || ''}</td>
+                <td>${item.quantity}</td>
+                <td>₹${item.unit_price.toFixed(2)}</td>
+                <td>${item.discount_percent}%</td>
+                <td>₹${item.gst_amount.toFixed(2)}</td>
+                <td>₹${item.total.toFixed(2)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+        <div class="total-section">
+          <div>Subtotal: ₹${invoice.subtotal.toFixed(2)}</div>
+          <div>Discount: -₹${invoice.discount_amount.toFixed(2)}</div>
+          <div>GST: ₹${invoice.tax_amount.toFixed(2)}</div>
+          <div class="grand-total">Total: ₹${invoice.total_amount.toFixed(2)}</div>
+          <div>Paid: ₹${invoice.paid_amount.toFixed(2)}</div>
+          ${invoice.total_amount > invoice.paid_amount ? `<div style="color:red">Due: ₹${(invoice.total_amount - invoice.paid_amount).toFixed(2)}</div>` : ''}
+        </div>
+        <div class="footer">
+          <p>Thank you for your purchase!</p>
+          <p>Generated by HardwareShop</p>
+        </div>
+      </body>
+      </html>
+    `;
+    win.document.write(html);
+    win.document.close();
+    win.print();
+  };
+
+  const columns = [
+    {
+      key: 'invoice_number',
+      header: 'Invoice #',
+      render: (item: Invoice) => (
+        <span className="font-medium text-blue-600">{item.invoice_number}</span>
+      ),
+    },
+    {
+      key: 'date',
+      header: 'Date',
+      render: (item: Invoice) => new Date(item.invoice_date).toLocaleDateString(),
+    },
+    {
+      key: 'customer',
+      header: 'Customer',
+      render: (item: Invoice) => (
+        <div>
+          <span className="font-medium">{(item as any).customer?.name || 'Walk-in'}</span>
+          {(item as any).customer?.is_walk_in && (
+            <Badge variant="default">Walk-in</Badge>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'total',
+      header: 'Amount',
+      render: (item: Invoice) => `₹${item.total_amount.toFixed(2)}`,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (item: Invoice) => (
+        <Badge variant={
+          item.payment_status === 'paid' ? 'success' :
+          item.payment_status === 'partial' ? 'warning' :
+          item.payment_status === 'credit' ? 'danger' : 'info'
+        }>
+          {item.payment_status}
+        </Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: '',
+      render: (item: Invoice) => (
+        <Button size="sm" variant="ghost" onClick={() => { setSelectedInvoice(item); setShowDetail(true); }}>
+          View
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Billing History</h1>
+          <p className="text-gray-600">View all invoices and transactions</p>
+        </div>
+      </div>
+
+      {/* Filter */}
+      <div className="flex overflow-x-auto space-x-2 -mx-1 px-1">
+        {([
+          { key: 'all', label: 'All' },
+          { key: 'walkin', label: 'Walk-in' },
+          { key: 'registered', label: 'Registered' },
+        ] as const).map(f => (
+          <button
+            key={f.key}
+            onClick={() => setFilterType(f.key)}
+            className={`px-4 py-2.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap min-h-[44px] ${
+              filterType === f.key
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      <Card>
+        <CardContent>
+          {loading ? (
+            <div className="text-center py-12 text-gray-500">Loading...</div>
+          ) : (
+            <Table
+              columns={columns}
+              data={filteredInvoices}
+              keyExtractor={(item) => item.id}
+              emptyMessage="No invoices found"
+            />
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Invoice Detail Modal */}
+      <Modal
+        isOpen={showDetail}
+        onClose={() => { setShowDetail(false); setSelectedInvoice(null); }}
+        title={`Invoice ${selectedInvoice?.invoice_number || ''}`}
+        maxWidth="lg"
+      >
+        {selectedInvoice && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-gray-600">Date: <span className="font-medium text-gray-900">{selectedInvoice.invoice_date}</span></p>
+                <p className="text-gray-600">Customer: <span className="font-medium text-gray-900">{(selectedInvoice as any).customer?.name || 'Walk-in'}</span></p>
+                {(selectedInvoice as any).customer?.is_walk_in && <Badge variant="default">Walk-in Customer</Badge>}
+                <p className="text-gray-600 mt-1">Payment: <span className="font-medium text-gray-900">{(selectedInvoice.payment_mode || '').toUpperCase()}</span></p>
+              </div>
+              <div>
+                <p className="text-gray-600">Subtotal: <span className="font-medium">₹{selectedInvoice.subtotal.toFixed(2)}</span></p>
+                <p className="text-gray-600">Discount: <span className="font-medium">-₹{selectedInvoice.discount_amount.toFixed(2)}</span></p>
+                <p className="text-gray-600">GST: <span className="font-medium">₹{selectedInvoice.tax_amount.toFixed(2)}</span></p>
+                <p className="text-gray-900 font-bold">Total: ₹{selectedInvoice.total_amount.toFixed(2)}</p>
+                <p className="text-gray-600">Paid: ₹{selectedInvoice.paid_amount.toFixed(2)}</p>
+                {selectedInvoice.total_amount > selectedInvoice.paid_amount && (
+                  <p className="text-red-600 font-medium">Due: ₹{(selectedInvoice.total_amount - selectedInvoice.paid_amount).toFixed(2)}</p>
+                )}
+              </div>
+            </div>
+
+            {(selectedInvoice as any).items?.length > 0 && (
+              <div>
+                <h4 className="font-medium text-gray-900 mb-2">Items</h4>
+                <table className="min-w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="text-left py-1">Product</th>
+                      <th className="text-right py-1">Qty</th>
+                      <th className="text-right py-1">Price</th>
+                      <th className="text-right py-1">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(selectedInvoice as any).items.map((item: any) => (
+                      <tr key={item.id} className="border-b">
+                        <td className="py-1">{item.product?.name}</td>
+                        <td className="text-right py-1">{item.quantity}</td>
+                        <td className="text-right py-1">₹{item.unit_price.toFixed(2)}</td>
+                        <td className="text-right py-1">₹{item.total.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex justify-end space-x-3 pt-4 border-t">
+              <Button variant="secondary" onClick={() => handlePrint(selectedInvoice)}>
+                Print Invoice
+              </Button>
+              {(isOwner || user?.role === 'staff') && (
+                <Button variant="danger" onClick={() => handleVoid(selectedInvoice)}>
+                  Void Invoice
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
